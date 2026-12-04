@@ -1,4 +1,4 @@
-# Core Data & Utilities
+# Streamlit App, Warehouse Connector, AWS S3 & AI Dependencies
 pandas==2.2.2
 numpy==1.26.4
 pyarrow==17.0.0
@@ -12,10 +12,6 @@ botocore==1.34.162
 
 # Snowflake
 snowflake-connector-python==3.12.2
-
-# Transformation (dbt)
-dbt-core==1.8.6
-dbt-snowflake==1.8.3
 
 # AI & Vector Store
 openai==1.44.1
@@ -32,8 +28,3 @@ matplotlib==3.9.2
 
 # SQL & Validation
 sqlparse==0.5.1
-
-# Orchestration (runs inside Docker on Linux; skipped on native Windows pip install)
-apache-airflow==2.8.4; sys_platform != "win32"
-apache-airflow-providers-snowflake==5.6.0; sys_platform != "win32"
-apache-airflow-providers-amazon==8.28.0; sys_platform != "win32"

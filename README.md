@@ -65,6 +65,8 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r requirements.txt
+# (Optional, for running dbt CLI locally as well):
+pip install -r requirements-pipeline.txt
 ```
 
 ### 2. Configure Environment Variables (`.env`)
