@@ -1,0 +1,64 @@
+version: 2
+
+models:
+  - name: dim_restaurants
+    description: "Final analytics-ready restaurant dimension in GOLD."
+    columns:
+      - name: restaurant_id
+        data_tests:
+          - unique
+          - not_null
+      - name: name
+        data_tests:
+          - not_null
+      - name: city
+        data_tests:
+          - not_null
+      - name: price_range
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [1, 2, 3, 4]
+              quote: false
+
+  - name: fct_reviews
+    description: "Final analytics-ready customer review fact table in GOLD."
+    columns:
+      - name: review_id
+        data_tests:
+          - unique
+          - not_null
+      - name: restaurant_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_restaurants')
+              field: restaurant_id
+      - name: rating
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [1, 2, 3, 4, 5]
+              quote: false
+
+  - name: mart_top_cuisines
+    description: "Top 20 cuisines ranked by average rating and restaurant count."
+    columns:
+      - name: cuisine
+        data_tests:
+          - unique
+          - not_null
+      - name: restaurant_count
+        data_tests:
+          - not_null
+
+  - name: mart_city_performance
+    description: "City-level KPIs including average cost, rating, and delivery/booking adoption."
+    columns:
+      - name: city
+        data_tests:
+          - unique
+          - not_null
+      - name: restaurant_count
+        data_tests:
+          - not_null

@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: bronze
+    database: "{{ env_var('SNOWFLAKE_DATABASE', 'ZOMATO_DB') }}"
+    schema: BRONZE
+    description: "Raw Zomato restaurant and review tables loaded from S3."
+    tables:
+      - name: restaurants_raw
+        identifier: RESTAURANTS_RAW
+        description: "Raw restaurant catalog records from S3."
+      - name: reviews_raw
+        identifier: REVIEWS_RAW
+        description: "Raw customer reviews from S3."

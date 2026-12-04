@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.pytest_cache/
+
+# Environment & Secrets
+.env
+.env.local
+.streamlit/secrets.toml
+
+# Data & Vector DB
+data/raw/*.csv
+data/demo/*.csv
+data/demo/*.db
+data/demo/*.json
+chroma_db/
+
+# dbt
+dbt_zomato/target/
+dbt_zomato/dbt_packages/
+dbt_zomato/logs/
+dbt_zomato/.user.yml
+
+# Airflow
+logs/
+airflow.db
+airflow.cfg
+webserver_config.py
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
