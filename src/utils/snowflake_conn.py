@@ -329,3 +329,42 @@ def fetch_gold_table(table_name: str, settings: Settings | None = None) -> pd.Da
     df = run_query(sql, settings=cfg)
     df.columns = [c.lower() for c in df.columns]
     return df
+
+
+def fetch_all_gold_tables(settings: Settings | None = None) -> dict[str, pd.DataFrame]:
+    """Fetch all 5 GOLD tables using a single Snowflake session (or local Demo DB)."""
+    cfg = settings or get_settings()
+    table_map = {
+        "dim_restaurants": "DIM_RESTAURANTS",
+        "fct_reviews": "FCT_REVIEWS",
+        "mart_top_cuisines": "MART_TOP_CUISINES",
+        "mart_city_performance": "MART_CITY_PERFORMANCE",
+        "ai_insights": "RESTAURANT_AI_INSIGHTS",
+    }
+
+    if not cfg.has_snowflake_credentials or cfg.demo_mode_flag in {"1", "true", "yes"}:
+        db_path = ensure_demo_warehouse(cfg)
+        result: dict[str, pd.DataFrame] = {}
+        with sqlite3.connect(db_path) as conn:
+            for key, tbl in table_map.items():
+                df = pd.read_sql_query(f"SELECT * FROM {tbl}", conn)
+                df.columns = [c.lower() for c in df.columns]
+                result[key] = df
+        return result
+
+    result = {}
+    with get_snowflake_connection(cfg) as conn:
+        cur = conn.cursor()
+        try:
+            for key, tbl in table_map.items():
+                cur.execute(f"SELECT * FROM {cfg.snowflake_database}.GOLD.{tbl}")
+                try:
+                    df = cur.fetch_pandas_all()
+                except Exception:
+                    cols = [d[0].lower() for d in cur.description] if cur.description else []
+                    df = pd.DataFrame(cur.fetchall(), columns=cols)
+                df.columns = [c.lower() for c in df.columns]
+                result[key] = df
+        finally:
+            cur.close()
+    return result

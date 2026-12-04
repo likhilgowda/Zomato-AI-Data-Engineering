@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
-# Preload chromadb before pyarrow/matplotlib/streamlit threads to prevent Windows C++ DLL collisions
-import chromadb  # noqa: F401
+# Preload chromadb on Windows before pyarrow/matplotlib/streamlit threads to prevent C++ DLL collisions
+if sys.platform == "win32":
+    import chromadb  # noqa: F401
 
 import pandas as pd
 import streamlit as st
@@ -19,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.ai.llm_enrichment import run_llm_enrichment
 from src.utils.config import Settings, get_settings
-from src.utils.snowflake_conn import fetch_gold_table
+from src.utils.snowflake_conn import fetch_all_gold_tables
 
 ZOMATO_LOGO_SVG = """
 <div style="display:flex;align-items:center;gap:12px;padding:0.4rem 0 0.9rem 0;border-bottom:1px solid rgba(226,55,68,0.28);margin-bottom:0.8rem;">
@@ -120,24 +121,14 @@ def render_sidebar_status() -> Settings:
     return cfg
 
 
-@st.cache_data(ttl=300, show_spinner="Loading Zomato Gold analytics...")
+@st.cache_data(ttl=3600, show_spinner="Loading Zomato Gold analytics...")
 def load_gold_tables() -> dict[str, pd.DataFrame]:
-    """Load all GOLD layer tables with caching; bootstrap AI insights locally if empty."""
+    """Load all GOLD layer tables over a single connection with 1-hour caching."""
     cfg = get_app_settings()
-    dim_restaurants = fetch_gold_table("DIM_RESTAURANTS", settings=cfg)
-    fct_reviews = fetch_gold_table("FCT_REVIEWS", settings=cfg)
-    mart_top_cuisines = fetch_gold_table("MART_TOP_CUISINES", settings=cfg)
-    mart_city_performance = fetch_gold_table("MART_CITY_PERFORMANCE", settings=cfg)
-    ai_insights = fetch_gold_table("RESTAURANT_AI_INSIGHTS", settings=cfg)
+    tables = fetch_all_gold_tables(settings=cfg)
 
-    if ai_insights.empty:
+    if tables["ai_insights"].empty:
         # Always bootstrap locally (0 external API calls) so page loads never hit rate limits
-        ai_insights = run_llm_enrichment(force_demo=True, settings=cfg)
+        tables["ai_insights"] = run_llm_enrichment(force_demo=True, settings=cfg)
 
-    return {
-        "dim_restaurants": dim_restaurants,
-        "fct_reviews": fct_reviews,
-        "mart_top_cuisines": mart_top_cuisines,
-        "mart_city_performance": mart_city_performance,
-        "ai_insights": ai_insights,
-    }
+    return tables
