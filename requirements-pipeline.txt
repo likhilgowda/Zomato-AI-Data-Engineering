@@ -1,6 +1,3 @@
-# Transformation (dbt) & Orchestration (Airflow) - used by CI/CD & Docker pipeline
+# dbt Transformation Dependencies (used by GitHub Actions CI/CD & local dbt CLI)
 dbt-core==1.8.6
 dbt-snowflake==1.8.3
-apache-airflow==2.8.4; sys_platform != "win32"
-apache-airflow-providers-snowflake==5.6.0; sys_platform != "win32"
-apache-airflow-providers-amazon==8.28.0; sys_platform != "win32"
