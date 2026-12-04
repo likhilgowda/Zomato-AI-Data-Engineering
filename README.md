@@ -1,145 +1,162 @@
-# Zomato AI Data Engineering
+<div align="center">
+  <img src="assets/zomato_logo.jpg" alt="Zomato AI Data Engineering Logo" width="420" />
 
-End-to-end production Data Engineering + Generative AI platform built on the **Medallion Architecture** (`S3 Raw -> Snowflake BRONZE -> SILVER -> GOLD -> Streamlit + AI Layer`), orchestrated by **Apache Airflow 2.8**, transformed by **dbt-core + dbt-snowflake**, enriched with **OpenAI GPT-4o-mini**, and queried via **ChromaDB RAG** (`text-embedding-3-small`) and **Read-Only Text-to-SQL**.
+  # Zomato AI Data Engineering
 
-> **Zero-Key Demo Mode:** If AWS, Snowflake, or OpenAI credentials are omitted from `.env`, the entire pipeline and Streamlit dashboard automatically run in **DEMO MODE** using local `data/raw/*.csv`, a local SQLite Gold mirror, local ChromaDB vector embeddings, and deterministic NLP enrichment.
+  **End-to-End Medallion Lakehouse (AWS S3 → Snowflake → dbt → Airflow 2.8) + GenAI Review Enrichment, ChromaDB RAG & Read-Only Text-to-SQL**
+
+  [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+  [![AWS S3](https://img.shields.io/badge/AWS-S3%20Data%20Lake-FF9900?style=for-the-badge&logo=amazonaws&logoColor=white)](https://aws.amazon.com/s3/)
+  [![Snowflake](https://img.shields.io/badge/Snowflake-Medallion%20DW-29B5E8?style=for-the-badge&logo=snowflake&logoColor=white)](https://www.snowflake.com/)
+  [![dbt](https://img.shields.io/badge/dbt-Core%20%2B%20Snowflake-FF694B?style=for-the-badge&logo=dbt&logoColor=white)](https://www.getdbt.com/)
+  [![Apache Airflow](https://img.shields.io/badge/Airflow-2.8-017CEE?style=for-the-badge&logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
+  [![Streamlit](https://img.shields.io/badge/Streamlit-Zomato%20UI-E23744?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
+</div>
 
 ---
 
-## Architecture Diagram
+## Architecture Overview
+
+<div align="center">
+  <img src="assets/architecture_flow.jpg" alt="Zomato AI Data Engineering Architecture Flow" width="100%" />
+</div>
+
+### Medallion Pipeline Flow
+
+1. **Ingestion Layer (`AWS S3` → `Snowflake BRONZE`)**
+   - Generates or ingests `5,000` restaurants and `20,000` customer reviews (`scripts/generate_sample_data.py`).
+   - Uploads CSVs to `s3://<bucket>/raw/restaurants/YYYY/MM/DD/` and `/raw/reviews/YYYY/MM/DD/` via Boto3 (`src/ingestion/upload_to_s3.py`).
+   - Loads partitioned data into `ZOMATO_DB.BRONZE.RESTAURANTS_RAW` and `REVIEWS_RAW` using Snowflake `COPY INTO` (`src/ingestion/load_s3_to_snowflake.py`).
+2. **Transformation & Testing (`dbt` → `SILVER` & `GOLD`)**
+   - **`SILVER` (Views):** `stg_restaurants` (type casting, whitespace trimming, city standardization, cuisine array splitting), `stg_reviews` (text normalization, `TRY_TO_DATE`, rating `1–5` filter), and `int_restaurant_enriched` (joined review aggregates).
+   - **`GOLD` (Analytics Tables):** `dim_restaurants`, `fct_reviews`, `mart_top_cuisines` (Top 20 cuisines), and `mart_city_performance` (city-level KPIs & delivery/booking adoption).
+   - **Tests (`33` dbt data tests):** `unique`, `not_null`, `accepted_values` (`price_range` 1–4, `rating` 1–5), `relationships`, and custom singular SQL assertions.
+3. **Orchestration & Data Quality (`Apache Airflow 2.8` / `GitHub Actions`)**
+   - Daily `@daily` DAG (`dags/zomato_daily_pipeline.py`):
+     `extract_to_s3 >> load_bronze >> dbt_run >> llm_enrichment >> data_quality_checks`
+   - Great Expectations-style SQL assertions (`src/utils/data_quality.py`) fail the pipeline if `GOLD` row count is `0`, null ratings exceed `5%`, or duplicate/out-of-range keys exist.
+4. **AI Intelligence Layer (`Groq / OpenAI` + `ChromaDB`)**
+   - **LLM Review Enrichment (`src/ai/llm_enrichment.py`):** Extracts structured JSON (`sentiment`, `sentiment_score`, `key_themes`, `summary`, `price_perception`, `service_quality`) per restaurant and merges into `ZOMATO_DB.GOLD.RESTAURANT_AI_INSIGHTS`.
+   - **RAG Engine (`src/ai/rag_engine.py`):** Indexes reviews in persistent `ChromaDB` (`./chroma_db`) and answers natural-language dining questions with restaurant citations.
+   - **Safe Text-to-SQL (`src/ai/text_to_sql.py`):** Translates analytical questions into validated read-only Snowflake `SELECT` queries (strictly blocking `DELETE`, `UPDATE`, `DROP`, `INSERT`, and stacked statements).
+5. **Zomato Dining Intelligence Dashboard (`Streamlit + Plotly`)**
+   - **Zero-Key Demo Mode:** Automatically falls back to local `data/raw/*.csv`, a local SQLite Gold mirror, local ChromaDB embeddings, and deterministic NLP enrichment if cloud keys are omitted.
+   - **Rate-Limit Resilience:** Zero automatic API calls on page load, with graceful `429` fallback across enrichment, RAG, and Text-to-SQL.
+
+---
+
+## Project Structure
 
 ```text
-+-----------------------+       +-------------------------+       +----------------------------------+
-| Synthetic / Raw CSVs  |       |       AWS S3 Lake       |       |       Snowflake Data Cloud       |
-| data/raw/             | ----> | s3://<bucket>/raw/      | ----> | BRONZE (COPY INTO)               |
-| - restaurants (5,000) | Boto3 |   restaurants/YYYY/MM/DD|       |  - RESTAURANTS_RAW               |
-| - reviews (20,000)    |       |   reviews/YYYY/MM/DD    |       |  - REVIEWS_RAW                   |
-+-----------------------+       +-------------------------+       +----------------+-----------------+
-                                                                                   |
-                                                                              dbt build
-                                                                                   v
-+---------------------------------------------------------------------------------------------------+
-| Snowflake SILVER (Views)                                                                          |
-|  - stg_restaurants (trimmed, typed, city standardized, split cuisines)                            |
-|  - stg_reviews (whitespace cleaned, dates parsed, rating 1-5 filtered)                            |
-|  - int_restaurant_enriched (joined aggregates: avg_review_rating, review_count, review_length)    |
-+--------------------------------------------------+------------------------------------------------+
-                                                   |
-                                                   v
-+---------------------------------------------------------------------------------------------------+
-| Snowflake GOLD (Analytics-Ready Tables)                                                           |
-|  - dim_restaurants | fct_reviews | mart_top_cuisines | mart_city_performance                    |
-|  - RESTAURANT_AI_INSIGHTS (populated by GPT-4o-mini batch enrichment)                             |
-+-------------------------+---------------------------------------+---------------------------------+
-                          |                                       |
-         Airflow 2.8 (@daily DAG)                     ChromaDB + OpenAI + Streamlit
-   extract_to_s3 -> load_bronze -> dbt_run          - RAG Chat (text-embedding-3-small + GPT-4o-mini)
-   -> llm_enrichment -> data_quality_checks         - Read-Only Text-to-SQL + 4-page Dashboard
+zomato-ai-data-engineering/
+├── .github/workflows/
+│   └── zomato_daily_pipeline.yml    # Automated daily CI/CD pipeline (02:00 UTC)
+├── .streamlit/
+│   ├── config.toml                  # Zomato dark-crimson theme
+│   └── secrets.toml.example         # Streamlit Community Cloud secrets template
+├── assets/
+│   ├── zomato_logo.jpg              # Project emblem logo
+│   └── architecture_flow.jpg        # End-to-end architecture diagram
+├── dags/
+│   └── zomato_daily_pipeline.py     # Apache Airflow 2.8 @daily DAG
+├── dbt_zomato/
+│   ├── dbt_project.yml
+│   ├── profiles.yml
+│   ├── macros/generate_schema_name.sql
+│   ├── models/
+│   │   ├── staging/                 # stg_restaurants, stg_reviews, sources & tests
+│   │   ├── intermediate/            # int_restaurant_enriched
+│   │   └── marts/                   # dim_restaurants, fct_reviews, marts & tests
+│   └── tests/                       # Singular SQL quality tests
+├── scripts/
+│   ├── generate_sample_data.py      # 5,000 restaurants + 20,000 reviews generator
+│   └── init_snowflake.py            # Automated Snowflake DDL bootstrapper
+├── snowflake/
+│   └── setup.sql                    # Warehouse, DB, Medallion schemas & tables
+├── src/
+│   ├── ingestion/                   # upload_to_s3.py, load_s3_to_snowflake.py
+│   ├── ai/                          # llm_enrichment.py, rag_engine.py, text_to_sql.py
+│   └── utils/                       # config.py, snowflake_conn.py, data_quality.py
+├── streamlit_app/
+│   ├── app.py                       # Zomato Dining Intelligence home
+│   ├── utils.py                     # Theme, branding & cached Gold loaders
+│   └── pages/
+│       ├── 1_Overview.py            # KPIs, top cuisines, city performance, ratings
+│       ├── 2_Restaurant_Explorer.py # Multi-filter explorer + AI profile detail
+│       ├── 3_AI_Insights.py         # Sentiment, price perception & theme word cloud
+│       └── 4_Chat_With_Data.py      # RAG Chat & Read-Only Text-to-SQL
+├── Dockerfile.airflow               # Custom Airflow 2.8 image with pinned deps
+├── docker-compose.yml               # Postgres + Airflow Webserver & Scheduler
+├── requirements.txt                 # Streamlit & runtime dependencies
+└── requirements-pipeline.txt        # dbt & Airflow pipeline dependencies
 ```
 
 ---
 
-## Tech Stack
+## Quickstart
 
-- **Language:** Python 3.11
-- **Data Lake:** AWS S3 (`boto3`)
-- **Cloud Warehouse:** Snowflake (`snowflake-connector-python`)
-- **Transformations & Tests:** `dbt-core` + `dbt-snowflake`
-- **Orchestration:** Apache Airflow 2.8 (`docker-compose.yml` with Postgres, Webserver, Scheduler)
-- **AI / LLM / RAG:** OpenAI `gpt-4o-mini` & `text-embedding-3-small`, `chromadb`
-- **Data Quality:** Great Expectations-style SQL assertions (`src/utils/data_quality.py`) + dbt schema/singular tests
-- **Dashboard:** Streamlit + Plotly + WordCloud
-
----
-
-## Setup Steps
-
-### 1. Create Virtual Environment & Install Dependencies
+### 1. Clone & Install
 ```bash
-cd zomato-ai-data-engineering
+git clone https://github.com/likhilgowda/Zomato-AI-Data-Engineering.git
+cd Zomato-AI-Data-Engineering
 python -m venv .venv
 
 # Windows PowerShell:
 .venv\Scripts\Activate.ps1
-# macOS/Linux:
+# macOS / Linux:
 # source .venv/bin/activate
 
 pip install -r requirements.txt
-# (Optional, for running dbt CLI locally as well):
 pip install -r requirements-pipeline.txt
 ```
 
-### 2. Configure Environment Variables (`.env`)
-Copy `.env.example` to `.env`:
+### 2. Configure Environment (`.env`)
 ```bash
 cp .env.example .env
 ```
-Populate `.env` with your credentials:
-- **AWS:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_BUCKET`
-- **Snowflake:** `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE=ZOMATO_DB`, `SNOWFLAKE_SCHEMA=GOLD`, `SNOWFLAKE_ROLE`
-- **OpenAI:** `OPENAI_API_KEY`
+Fill in your **AWS**, **Snowflake**, and **Groq / OpenAI** credentials in `.env` (or leave placeholders to run in **Demo Mode**).
 
-*(Leave placeholders as-is to run immediately in **DEMO MODE**.)*
-
-### 3. Provision Snowflake Infrastructure (Production Mode)
-Run `snowflake/setup.sql` in a Snowflake Worksheet (replacing `<AWS_ACCESS_KEY_ID>` and `<AWS_SECRET_ACCESS_KEY>` in the S3 stage or attaching a Storage Integration) to create `ZOMATO_WH`, `ZOMATO_DB`, schemas `BRONZE`/`SILVER`/`GOLD`, and raw/AI target tables.
-
-### 4. Generate Synthetic Dataset (5,000 Restaurants + 20,000 Reviews)
+### 3. Provision & Run Locally
 ```bash
+# 1. Generate synthetic dataset (5,000 restaurants + 20,000 reviews)
 python scripts/generate_sample_data.py
-```
 
----
+# 2. Provision Snowflake Warehouse, DB, Schemas, Stage & Tables
+python scripts/init_snowflake.py
 
-## Running End-to-End
-
-### Option A: Local CLI / Demo Mode Execution
-```bash
-# 1. Stage / Upload raw CSVs to S3 (YYYY/MM/DD)
+# 3. Upload raw CSVs to S3 & load Snowflake BRONZE
 python -m src.ingestion.upload_to_s3
-
-# 2. Load S3 -> Snowflake BRONZE (or build local Demo Gold warehouse)
 python -m src.ingestion.load_s3_to_snowflake
 
-# 3. Run dbt transformations & tests (when Snowflake is configured)
+# 4. Run dbt transformations & all 33 data tests
 cd dbt_zomato
 dbt build --profiles-dir . --project-dir .
 cd ..
 
-# 4. Run LLM enrichment (GPT-4o-mini or Demo NLP)
-python -m src.ai.llm_enrichment --limit 100
-
-# 5. Build ChromaDB vector index & test RAG
+# 5. Run LLM review enrichment & build ChromaDB RAG index
+python -m src.ai.llm_enrichment --limit 15
 python -m src.ai.rag_engine --index --query "What do people say about biryani in Bangalore?"
 
-# 6. Test Text-to-SQL
-python -m src.ai.text_to_sql --question "Show top 10 rated restaurants in Delhi"
-
-# 7. Launch Streamlit Dashboard
+# 6. Launch Zomato Streamlit Dashboard
 streamlit run streamlit_app/app.py
 ```
 
-### Option B: Apache Airflow 2.8 (Docker Compose)
+### 4. Run with Apache Airflow 2.8 (Docker Compose)
 ```bash
-docker compose up -d
-# Wait ~60s for airflow-init and webserver healthcheck, then open http://localhost:8080 (airflow / airflow)
+docker compose up -d --build
+# Open Airflow UI at http://localhost:8080 (username: airflow, password: airflow)
 
-# Trigger the daily pipeline DAG via CLI:
+# Trigger the daily pipeline manually:
 docker compose exec airflow-webserver airflow dags trigger zomato_daily_pipeline
 ```
 
 ---
 
-## Dashboard Pages & Visual Walkthrough
+## Free Cloud Deployment (24/7 Live)
 
-1. **`1_Overview.py` — Executive Overview:**
-   - Top KPI cards: Total Restaurants (`5,000`), Average Rating, Total Reviews (`20,000`), Average Cost for Two.
-   - Horizontal bar chart of Top 20 Cuisines colored by restaurant count, scatter plot of City Average Cost vs. Average Rating sized by restaurant volume, rating distribution histogram, and city delivery adoption bar chart.
-2. **`2_Restaurant_Explorer.py` — Restaurant Explorer:**
-   - Interactive filters for City, Cuisine, Price Range (`1–4`), Minimum Rating, and Name/Locality search.
-   - Selecting any restaurant displays its full metadata alongside the GPT-4o-mini AI summary, sentiment score, key themes, price perception, service quality, and top 5 customer reviews.
-3. **`3_AI_Insights.py` — AI Review Enrichment Insights:**
-   - Sentiment distribution donut chart (`positive` / `mixed` / `negative`), Price Perception vs. Actual Price Tier grouped bars, Top 15 Extracted Themes bar chart, WordCloud of review themes, and city-wise Service Quality stacked bars.
-4. **`4_Chat_With_Data.py` — Chat With Data:**
-   - **RAG Chat tab:** Semantic search over ChromaDB review embeddings with city filtering and cited restaurant review expanders.
-   - **Text-to-SQL tab:** 5 one-click analytical presets, read-only SQL validation (blocks `DELETE`/`UPDATE`/`DROP`/`INSERT`), formatted SQL preview, live query results table, and automatic Plotly chart.
+1. **Dashboard on Streamlit Community Cloud (Free):**
+   - Deploy `streamlit_app/app.py` on [share.streamlit.io](https://share.streamlit.io/) with **Python `3.11`** selected under **Advanced settings**.
+   - Paste your credentials into **App settings → Secrets** using [`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example).
+2. **Automated Daily Pipeline on GitHub Actions (Free):**
+   - Add `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_BUCKET`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PASSWORD`, and `GROQ_API_KEY` under **Repository Settings → Secrets and variables → Actions**.
+   - [`.github/workflows/zomato_daily_pipeline.yml`](.github/workflows/zomato_daily_pipeline.yml) executes the full S3 → Snowflake → dbt → Groq → Quality Checks pipeline automatically every day at `02:00 UTC`.
