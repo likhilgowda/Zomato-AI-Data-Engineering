@@ -54,8 +54,13 @@ _THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _validate_insight_payload(payload: dict[str, Any]) -> dict[str, Any]:
+def _validate_insight_payload(payload: Any) -> dict[str, Any]:
     """Normalize and validate LLM JSON output against the target schema."""
+    if isinstance(payload, list):
+        payload = next((item for item in payload if isinstance(item, dict)), {})
+    if not isinstance(payload, dict):
+        payload = {}
+
     sentiment = str(payload.get("sentiment", "mixed")).strip().lower()
     if sentiment not in {"positive", "negative", "mixed"}:
         sentiment = "mixed"
@@ -214,7 +219,12 @@ def _call_openai_enrichment(
     content = (resp.choices[0].message.content or "{}").strip()
     if content.startswith("```"):
         content = content.strip("`").lstrip("json").strip()
-    parsed = json.loads(content)
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        start = content.find("{")
+        end = content.rfind("}")
+        parsed = json.loads(content[start : end + 1]) if start != -1 and end > start else {}
     return _validate_insight_payload(parsed)
 
 
@@ -350,7 +360,7 @@ def run_llm_enrichment(
     batch_size: int = 50,
     settings: Settings | None = None,
     force_demo: bool = False,
-    delay_seconds: float = 0.25,
+    delay_seconds: float = 1.0,
 ) -> pd.DataFrame:
     """Run review-level LLM enrichment and persist to GOLD.RESTAURANT_AI_INSIGHTS."""
     cfg = settings or get_settings()
@@ -407,6 +417,14 @@ def run_llm_enrichment(
                     exc,
                 )
                 rate_limited = True
+                insight = _demo_analyze_restaurant(rest_row, rest_reviews)
+                row_model_label = "demo-heuristic-v1"
+            except (ValueError, KeyError, TypeError) as exc:
+                logger.warning(
+                    "Malformed LLM response for %s (%s); using local NLP fallback for this row.",
+                    rid,
+                    exc,
+                )
                 insight = _demo_analyze_restaurant(rest_row, rest_reviews)
                 row_model_label = "demo-heuristic-v1"
         else:
